@@ -487,7 +487,7 @@ function seed(){
     t('Organizar a gaveta de cabos','','baixa','Casa','')
   ];
 }
-function fresh(){return {tasks:seed(),cats:[{n:'Trabalho',c:COLORS[0]},{n:'Casa',c:COLORS[1]},{n:'Pessoal',c:COLORS[4]},{n:'Família',c:COLORS[5]},{n:'Carro',c:COLORS[3]}],view:'hoje',cat:'all',sort:'data',game:{xp:0,log:{}}}}
+function fresh(){return {tasks:seed(),cats:[{n:'Trabalho',c:COLORS[0]},{n:'Casa',c:COLORS[1]},{n:'Pessoal',c:COLORS[4]},{n:'Família',c:COLORS[5]},{n:'Carro',c:COLORS[3]}],view:'hoje',cat:'all',sort:'data',game:{xp:0,log:{}},fresh:true}}
 function migrate(){
   if(!state.game||typeof state.game!=='object')state.game={xp:0,log:{}};
   if(!state.game.log)state.game.log={};
@@ -933,7 +933,7 @@ $('#bkRestore').addEventListener('click',function(){
   try{
     var d=JSON.parse($('#bkText').value);
     if(!d||!Array.isArray(d.tasks)||!Array.isArray(d.cats)||!d.cats.length)throw 0;
-    state=Object.assign(fresh(),d);migrate();save();closeAll();render();toast('Backup restaurado');
+    state=Object.assign(fresh(),d);state.fresh=false;migrate();save();closeAll();render();toast('Backup restaurado');
   }catch(e){toast('Texto de backup inválido')}
 });
 $('#clearDone').addEventListener('click',function(){state.tasks=state.tasks.filter(function(t){return !t.done});save();render();toast('Tarefas feitas apagadas')});
@@ -988,13 +988,15 @@ function cloudTxt(t){$('#cloudTxt').textContent=t}
 function showLogin(){$('#loginWrap').hidden=false;$('#cloudRow').hidden=true}
 function schedulePush(){if(!sb||!user)return;dirty=true;clearTimeout(pushT);pushT=setTimeout(push,700)}
 function push(){
-  if(!sb||!user||!dirty)return;
+  if(!sb||!user||!dirty||state.fresh)return;
   var snap={tasks:state.tasks,cats:state.cats,game:state.game,ts:state.ts};
   sb.from('feito_state').upsert({user_id:user.id,state:snap,updated_at:new Date().toISOString()}).then(function(r){
     if(r.error){cloudTxt('Erro ao salvar: '+(r.error.message||r.error.code||'desconhecido'))}else{if(state.ts===snap.ts)dirty=false;cloudTxt('Sincronizado')}
   },function(x){cloudTxt('Sem conexão: '+((x&&x.message)||'falha de rede'))});
 }
 function applyRemote(r){
+  try{if(!state.fresh)localStorage.setItem('feito.prev',JSON.stringify(state))}catch(e){}
+  state.fresh=false;
   state.tasks=r.tasks||[];
   if(r.cats&&r.cats.length)state.cats=r.cats;
   if(r.game)state.game=r.game;
@@ -1008,7 +1010,9 @@ function pull(){
   sb.from('feito_state').select('state').eq('user_id',user.id).maybeSingle().then(function(r){
     if(r.error){cloudTxt('Erro ao ler: '+(r.error.message||r.error.code||'desconhecido'));return}
     var remote=r.data&&r.data.state,rts=remote?(remote.ts||0):-1;
-    if(remote&&rts>(state.ts||0)){applyRemote(remote);cloudTxt('Sincronizado')}
+    if(remote&&state.fresh){applyRemote(remote);cloudTxt('Sincronizado')}
+    else if(!remote&&state.fresh){state.fresh=false;save();dirty=true;push()}
+    else if(remote&&rts>(state.ts||0)){applyRemote(remote);cloudTxt('Sincronizado')}
     else if((state.ts||0)>rts){dirty=true;push()}
     else cloudTxt('Sincronizado');
   },function(x){cloudTxt('Sem conexão: '+((x&&x.message)||'falha de rede'))});
