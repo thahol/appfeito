@@ -619,8 +619,8 @@ function push(){
   if(!sb||!user||!dirty)return;
   var snap={tasks:state.tasks,cats:state.cats,ts:state.ts};
   sb.from('feito_state').upsert({user_id:user.id,state:snap,updated_at:new Date().toISOString()}).then(function(r){
-    if(r.error){cloudTxt(OFF)}else{if(state.ts===snap.ts)dirty=false;cloudTxt('Sincronizado')}
-  },function(){cloudTxt(OFF)});
+    if(r.error){cloudTxt('Erro ao salvar: '+(r.error.message||r.error.code||'desconhecido'))}else{if(state.ts===snap.ts)dirty=false;cloudTxt('Sincronizado')}
+  },function(x){cloudTxt('Sem conexão: '+((x&&x.message)||'falha de rede'))});
 }
 function applyRemote(r){
   state.tasks=r.tasks||[];
@@ -632,12 +632,12 @@ function applyRemote(r){
 function pull(){
   if(!sb||!user)return;
   sb.from('feito_state').select('state').eq('user_id',user.id).maybeSingle().then(function(r){
-    if(r.error){cloudTxt(OFF);return}
+    if(r.error){cloudTxt('Erro ao ler: '+(r.error.message||r.error.code||'desconhecido'));return}
     var remote=r.data&&r.data.state,rts=remote?(remote.ts||0):-1;
     if(remote&&rts>(state.ts||0)){applyRemote(remote);cloudTxt('Sincronizado')}
     else if((state.ts||0)>rts){dirty=true;push()}
     else cloudTxt('Sincronizado');
-  },function(){cloudTxt(OFF)});
+  },function(x){cloudTxt('Sem conexão: '+((x&&x.message)||'falha de rede'))});
 }
 function startSync(){
   $('#loginWrap').hidden=true;$('#cloudRow').hidden=false;$('#cloudWho').textContent=user.email||'Conta';
