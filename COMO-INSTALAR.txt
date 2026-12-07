@@ -1,0 +1,19 @@
+FEITO - como colocar no ar
+
+A) BANCO (uma vez só)
+1. Supabase > SQL Editor > New query > cole o conteudo de supabase-setup.sql > Run.
+2. Authentication > Users > Add user > Create new user:
+   coloque seu e-mail e uma senha, e marque "Auto Confirm User".
+3. (Recomendado) Authentication > Sign In / Providers > desligue "Allow new users to sign up",
+   assim so o seu usuario consegue entrar.
+
+B) HOSPEDAR (HTTPS)
+- Netlify Drop (app.netlify.com/drop): arraste esta pasta (sem o .zip).
+- Para atualizar depois: GitHub Pages ou Cloudflare Pages ligado a um repositorio.
+
+C) INSTALAR NO iPHONE
+1. Abra o link no Safari.
+2. Compartilhar > Adicionar a Tela de Inicio.
+3. Abra pelo icone, entre com e-mail e senha e toque em "Ativar avisos".
+
+Avisos: iOS 16.4 ou mais novo, com o app instalado. Para alertas 100% garantidos, use tambem o app Lembretes.
