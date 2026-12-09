@@ -434,6 +434,7 @@ hr{border:0;border-top:1px solid var(--line);margin:20px 0 4px}
     <p class="note">Copie o texto abaixo para guardar suas tarefas. Para restaurar, cole o texto e toque em Restaurar.</p>
     <label class="field" style="margin-top:8px"><span class="lbl" style="position:absolute;opacity:0">Backup</span><textarea id="bkText" aria-label="Backup" style="min-height:90px;font-size:12px"></textarea></label>
     <div class="actions"><button type="button" class="btn ghost" id="bkCopy">Copiar backup</button><button type="button" class="btn ghost" id="bkRestore">Restaurar</button></div>
+    <div class="actions"><button type="button" class="btn ghost" id="bkPrev">Ver versão anterior deste aparelho</button></div>
     <div class="actions"><button type="button" class="btn danger" id="clearDone">Apagar tarefas feitas</button></div>
   </div>
 </div>
@@ -497,7 +498,22 @@ var state;
 try{var raw=localStorage.getItem(KEY);state=raw?JSON.parse(raw):null}catch(e){state=null}
 if(!state||!Array.isArray(state.tasks)||!Array.isArray(state.cats))state=fresh();
 migrate();
-function save(){state.ts=Date.now();try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}schedulePush()}
+var SIG={};
+function sigOf(t){return JSON.stringify(t,function(k,v){return (k==='u'||k==='notified')?undefined:v})}
+function sigInit(){SIG={};state.tasks.forEach(function(t){SIG[t.id]=sigOf(t)})}
+function stamp(){
+  var now=Date.now(),seen={};if(!state.del)state.del={};
+  state.tasks.forEach(function(t){seen[t.id]=1;var j=sigOf(t);if(SIG[t.id]!==j){t.u=now;SIG[t.id]=j}});
+  Object.keys(SIG).forEach(function(id){if(!seen[id]){state.del[id]=now;delete SIG[id]}});
+  Object.keys(state.del).forEach(function(id){if(now-state.del[id]>5184e6)delete state.del[id]});
+}
+function localSave(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+function keepPrev(){
+  try{var o=JSON.parse(localStorage.getItem('feito.prev')||'null');if(o&&o.t&&Date.now()-o.t<18e5)return;
+  localStorage.setItem('feito.prev',JSON.stringify({t:Date.now(),s:state}))}catch(e){}
+}
+function save(){stamp();state.ts=Date.now();localSave();schedulePush()}
+sigInit();
 function catColor(n){var c=state.cats.filter(function(x){return x.n===n})[0];return c?c.c:'#7C8F83'}
 
 /* datas */
@@ -929,11 +945,18 @@ $('#bkCopy').addEventListener('click',function(){
   var fb=function(){ta.focus();ta.select();try{document.execCommand('copy');ok()}catch(e){toast('Selecione e copie o texto')}};
   try{navigator.clipboard.writeText(ta.value).then(ok,fb)}catch(e){fb()}
 });
+$('#bkPrev').addEventListener('click',function(){
+  try{var o=JSON.parse(localStorage.getItem('feito.prev')||'null');var st=o&&(o.s||o);
+    if(!st||!st.tasks)throw 0;
+    $('#bkText').value=JSON.stringify(st);
+    toast('Versão anterior carregada ('+st.tasks.length+' tarefas). Toque em Restaurar.')}
+  catch(e){toast('Nenhuma versão anterior neste aparelho')}
+});
 $('#bkRestore').addEventListener('click',function(){
   try{
     var d=JSON.parse($('#bkText').value);
     if(!d||!Array.isArray(d.tasks)||!Array.isArray(d.cats)||!d.cats.length)throw 0;
-    state=Object.assign(fresh(),d);state.fresh=false;migrate();save();closeAll();render();toast('Backup restaurado');
+    state=Object.assign(fresh(),d);state.fresh=false;state.del={};migrate();SIG={};save();closeAll();render();toast('Backup restaurado');
   }catch(e){toast('Texto de backup inválido')}
 });
 $('#clearDone').addEventListener('click',function(){state.tasks=state.tasks.filter(function(t){return !t.done});save();render();toast('Tarefas feitas apagadas')});
@@ -975,7 +998,7 @@ function tick(){
       if(now-at<12*3600000){toast('⏰ '+t.title);systemNotify(t)}
     }
   });
-  if(changed){save();render()}
+  if(changed){localSave();render()}
 }
 setInterval(function(){tick();render()},30000);
 document.addEventListener('visibilitychange',function(){if(!document.hidden){tick();render();pull()}});
@@ -989,22 +1012,45 @@ function showLogin(){$('#loginWrap').hidden=false;$('#cloudRow').hidden=true}
 function schedulePush(){if(!sb||!user)return;dirty=true;clearTimeout(pushT);pushT=setTimeout(push,700)}
 function push(){
   if(!sb||!user||!dirty||state.fresh)return;
-  var snap={tasks:state.tasks,cats:state.cats,game:state.game,ts:state.ts};
+  var snap={tasks:state.tasks,cats:state.cats,game:state.game,del:state.del||{},ts:state.ts};
   sb.from('feito_state').upsert({user_id:user.id,state:snap,updated_at:new Date().toISOString()}).then(function(r){
     if(r.error){cloudTxt('Erro ao salvar: '+(r.error.message||r.error.code||'desconhecido'))}else{if(state.ts===snap.ts)dirty=false;cloudTxt('Sincronizado')}
   },function(x){cloudTxt('Sem conexão: '+((x&&x.message)||'falha de rede'))});
 }
 function applyRemote(r){
-  try{if(!state.fresh)localStorage.setItem('feito.prev',JSON.stringify(state))}catch(e){}
+  if(!state.fresh)keepPrev();
   state.fresh=false;
   state.tasks=r.tasks||[];
   if(r.cats&&r.cats.length)state.cats=r.cats;
   if(r.game)state.game=r.game;
   migrate();
+  state.del=r.del||{};
   state.ts=r.ts||0;
-  try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}
+  sigInit();localSave();
   render();
 }
+function mergeRemote(r){
+  var del=Object.assign({},r.del||{}),ld=state.del||{};
+  Object.keys(ld).forEach(function(id){if(!(del[id]>=ld[id]))del[id]=ld[id]});
+  var loc={};state.tasks.forEach(function(t){loc[t.id]=t});
+  var out=[],used={};
+  (r.tasks||[]).forEach(function(rt){var lt=loc[rt.id];used[rt.id]=1;out.push(lt&&(lt.u||0)>(rt.u||0)?lt:rt)});
+  state.tasks.forEach(function(t){if(!used[t.id])out.push(t)});
+  out=out.filter(function(t){return !(del[t.id]>(t.u||0))});
+  var useR=(r.ts||0)>(state.ts||0);
+  var cats=useR&&r.cats&&r.cats.length?r.cats:state.cats;
+  var game=useR&&r.game?r.game:state.game;
+  var J=JSON.stringify;
+  var same=J(out)===J(r.tasks||[])&&J(cats)===J(r.cats||[])&&J(game)===J(r.game||{})&&J(del)===J(r.del||{});
+  var om={};out.forEach(function(t){om[t.id]=t});
+  var lost=state.tasks.some(function(t){var o=om[t.id];return !o||sigOf(o)!==sigOf(t)});
+  if(lost)keepPrev();
+  state.tasks=out;state.cats=cats;state.game=game;state.del=del;migrate();sigInit();
+  if(same){state.ts=r.ts||state.ts;localSave()}
+  else{state.ts=Date.now();localSave();dirty=true;push()}
+  render();
+}
+
 function pull(){
   if(!sb||!user)return;
   sb.from('feito_state').select('state').eq('user_id',user.id).maybeSingle().then(function(r){
@@ -1012,9 +1058,8 @@ function pull(){
     var remote=r.data&&r.data.state,rts=remote?(remote.ts||0):-1;
     if(remote&&state.fresh){applyRemote(remote);cloudTxt('Sincronizado')}
     else if(!remote&&state.fresh){state.fresh=false;save();dirty=true;push()}
-    else if(remote&&rts>(state.ts||0)){applyRemote(remote);cloudTxt('Sincronizado')}
-    else if((state.ts||0)>rts){dirty=true;push()}
-    else cloudTxt('Sincronizado');
+    else if(remote){mergeRemote(remote);cloudTxt('Sincronizado')}
+    else{dirty=true;push()}
   },function(x){cloudTxt('Sem conexão: '+((x&&x.message)||'falha de rede'))});
 }
 function startSync(){
@@ -1023,7 +1068,7 @@ function startSync(){
   if(chan)sb.removeChannel(chan);
   chan=sb.channel('feito-'+user.id).on('postgres_changes',{event:'*',schema:'public',table:'feito_state',filter:'user_id=eq.'+user.id},function(p){
     var r=p.new&&p.new.state;
-    if(r&&(r.ts||0)>(state.ts||0)){applyRemote(r);cloudTxt('Sincronizado')}
+    if(r&&!state.fresh&&r.ts!==state.ts){mergeRemote(r);cloudTxt('Sincronizado')}
   }).subscribe();
 }
 $('#loginForm').addEventListener('submit',function(e){
